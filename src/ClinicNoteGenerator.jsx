@@ -563,7 +563,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
   const [injSaving, setInjSaving] = useState(""); // "" | "saving" | "saved" | "failed"
   // injDefault may be "auto" (label "Auto"; Nov 5 2026): the server resolves E/M or eye per note;
   // an untapped toggle then sends { family: "auto", source: "default" }.
-  const [secondDxText, setSecondDxText] = useState(""); // the "add a second diagnosis" box (comp exam, injection days)
+  const [secondDxText, setSecondDxText] = useState(""); // the "add a diagnosis" box (injection days: comp exam with one diagnosis, or E/M with no separate problem — Dec 1 2026)
   const injRef = useRef({ family: "em", tapped: false });
   // "December visit?" (Nov 21 2026, OWN-RULE-054): true after the doctor taps "Switch to 2026 codes"
   // on this note — every regenerate of the same note sends december_visit: true. New note clears it.
@@ -718,7 +718,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
     decRef.current = true;
     run();
   }
-  // Output strip "Add & regenerate" (comp exam with one diagnosis, Nov 5 2026): the typed diagnosis
+  // Output strip "Add & regenerate" (comp exam with one diagnosis, Nov 5 2026; E/M with no separate problem, Dec 1 2026): the typed diagnosis
   // becomes a new dictation line ("Also: …") and the note is regenerated with the SAME family —
   // sent as a tap, so the eye code stays whatever chose it (default, Auto, suggestion).
   function addSecondDxAndRegenerate() {

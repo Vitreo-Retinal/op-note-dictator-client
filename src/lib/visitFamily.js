@@ -48,7 +48,9 @@ export const SOURCE_LABELS = {
  * title: "Eye code 92014-25" / "E/M"; why: "Medicare 2027 suggestion", "Auto: Medicare
  * 2027 — eye code", "stays E/M: inside a VRA global", …; switchTo: the other
  * family for the one-tap regenerate (null on a day that always stays E/M); secondDx: the
- * server's one-diagnosis ask ("Comp exam: add a second diagnosis …") or null.
+ * server's ask for another diagnosis or null — eye code with one diagnosis ("Comp exam: add a
+ * second diagnosis …", OWN-RULE-044), or, since Dec 1 2026, an E/M injection day with no
+ * separate problem ("Injection day: add the other diagnosis …", OWN-RULE-034).
  */
 export function visitFamilySummary(vf) {
   if (!vf || typeof vf !== "object" || vf.injectionDay !== true) return null;
@@ -70,16 +72,19 @@ export function visitFamilySummary(vf) {
     reminder: typeof vf.reminder === "string" && vf.reminder ? vf.reminder : null,
     switchTo: forced ? null : family === "eye" ? "em" : "eye",
     forced,
-    secondDx: family === "eye" && typeof vf.secondDx === "string" && vf.secondDx ? vf.secondDx : null,
+    secondDx: typeof vf.secondDx === "string" && vf.secondDx ? vf.secondDx : null, // both families since Dec 1 2026
   };
 }
 
-// ── Comp exam needs a second diagnosis (injection days, eye code; Nov 5 2026) ──
-// The server keeps 92014-25 and asks; the strip shows a box + "Add & regenerate". The typed
-// diagnosis becomes a new dictation line ("Also: …") and the note is regenerated with the
-// SAME family (the eye code, sent as a tap so nothing else can change it).
-/** Is this safety flag the one-diagnosis ask? (the strip shows it, so the flag list skips it) */
-export const isSecondDxFlag = (f) => typeof f === "string" && /^Comp exam: add a second diagnosis addressed today to support 920(?:14|04)-25\.$/.test(f);
+// ── Ask for another diagnosis (injection days) ──
+// Eye code with one diagnosis (Nov 5 2026, OWN-RULE-044) and, since Dec 1 2026, an E/M injection
+// day with no separate problem (OWN-RULE-034): the server keeps the code and asks; the strip shows
+// a box + "Add & regenerate". The typed diagnosis becomes a new dictation line ("Also: …") and the
+// note is regenerated with the SAME family (sent as a tap so nothing else can change it).
+/** Is this safety flag the ask? (the strip shows it, so the flag list skips it) */
+export const isSecondDxFlag = (f) => typeof f === "string" && (
+  /^Comp exam: add a second diagnosis addressed today to support 920(?:14|04)-25\.$/.test(f) ||
+  /^Injection day: add the other diagnosis addressed today to support 99(?:20|21)[34]-25\.$/.test(f));
 /** The dictation with the typed diagnosis appended as "Also: …", or null when nothing was typed. */
 export function appendAlsoLine(dictation, text) {
   const t = String(text || "").replace(/\s+/g, " ").trim().replace(/^also:\s*/i, "");

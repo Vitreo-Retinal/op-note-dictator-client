@@ -92,11 +92,19 @@ test("Auto strip: the server's Auto label is the 'why' (Medicare 2027 / 2026 / n
   assert.equal(visitFamilySummary({ ...VF, source: "auto", auto: null }).why, SOURCE_LABELS.auto, "older server: generic label");
 });
 
-test("second diagnosis: the strip shows the ask (eye family only); the flag list skips it there; Add & regenerate appends 'Also: …' with the same family", () => {
+test("second diagnosis: the strip shows the ask (eye family, and E/M since Dec 1 2026); the flag list skips it there; Add & regenerate appends 'Also: …' with the same family", () => {
   const vf = { ...VF, secondDx: ASK };
   assert.equal(visitFamilySummary(vf).secondDx, ASK);
-  assert.equal(visitFamilySummary({ ...vf, family: "em", code: "99214" }).secondDx, null);
+  assert.equal(visitFamilySummary({ ...VF, family: "em", code: "99214" }).secondDx, null, "no ask on the result → nothing shown");
   assert.ok(isSecondDxFlag(ASK) && isSecondDxFlag(ASK.replace("92014", "92004")) && !isSecondDxFlag(FLAG));
+  // Dec 1 2026 (OWN-RULE-034): an E/M injection day with no separate problem asks for the other diagnosis.
+  const EM_ASK = "Injection day: add the other diagnosis addressed today to support 99214-25.";
+  const vfEm = { ...VF, family: "em", code: "99214", secondDx: EM_ASK };
+  assert.equal(visitFamilySummary(vfEm).secondDx, EM_ASK);
+  assert.ok(isSecondDxFlag(EM_ASK) && isSecondDxFlag(EM_ASK.replace("99214", "99204")) && isSecondDxFlag(EM_ASK.replace("99214", "99213")));
+  assert.ok(!isSecondDxFlag(EM_ASK.replace("99214", "99215")) && !isSecondDxFlag("AUDIT: -25 defensibility (MOD-25-002) — x"));
+  assert.deepEqual(safetyFlagsForList({ safetyFlags: [EM_ASK, "AUDIT: other"], visitFamily: vfEm }), ["AUDIT: other"]);
+  assert.deepEqual(secondDxRegenerate("Wet AMD OD, switch to Eylea HD today OD.", "HTN retinopathy OU", vfEm), { note: "Wet AMD OD, switch to Eylea HD today OD.\nAlso: HTN retinopathy OU", family: "em" });
   const result = { safetyFlags: [ASK, "AUDIT: something else"], visitFamily: vf };
   assert.deepEqual(safetyFlagsForList(result), ["AUDIT: something else"]);
   assert.deepEqual(safetyFlagsForList({ ...result, visitFamily: null }), [ASK, "AUDIT: something else"], "no strip (older client data) → the flag stays in the list");
