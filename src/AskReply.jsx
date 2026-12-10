@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { T, btnSm } from "./theme.js";
 import { CoverageCards } from "./CoverageCard.jsx";
-import { askFlagPayload, sendAskFlag, splitCoverageReply, ASK_FLAG_REASON_MAX } from "./lib/askReply.js";
+import { askFlagPayload, sendAskFlag, splitCoverageReply, clueStrip, ASK_FLAG_REASON_MAX } from "./lib/askReply.js";
 
 function ThumbDown({ size = 14 }) {
   return (
@@ -78,6 +78,55 @@ export function AskCards({ messages, index }) {
   );
 }
 
+// Card clue strip (Dec 10 2026): what the code or the prefix on the insurance card says, as colored chips.
+// Same colors as the Retina-Rx strip, one per kind of fact, and every chip carries its word label, so color
+// is never the only signal. A kind this page has never seen draws as a neutral chip.
+const CHIP_TONE = {
+  tier: { color: T.accent, background: T.accentSoft, borderColor: T.accentLine },
+  "share-zero": { color: T.green, background: T.greenSoft, borderColor: T.greenLine },
+  "share-pay": { color: T.amber, background: T.amberSoft, borderColor: T.amberLine },
+  "referral-yes": { color: T.plum, background: T.plumSoft, borderColor: T.plumLine },
+  "referral-no": { color: T.muted, background: T.surface, borderColor: T.line },
+  "referral-unsure": { color: T.orange, background: T.orangeSoft, borderColor: T.orangeLine },
+  "company-ma": { color: T.green, background: T.greenSoft, borderColor: T.greenLine },
+  "company-other_state": { color: T.red, background: T.redSoft, borderColor: T.redLine },
+};
+const NOTE_TONE = {
+  ends: { borderLeftColor: T.orange, background: T.orangeSoft, color: T.orange },
+  warn: { borderLeftColor: T.red, background: T.redSoft, color: T.red, fontWeight: 600 },
+};
+export function ClueStrip({ strip }) {
+  if (!strip) return null;
+  return (
+    <div data-ask-clue="1" style={{ background: T.surface, border: `1px solid ${T.line}`, borderRadius: 12, padding: "10px 12px", margin: "8px 0", minWidth: 0 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, marginBottom: strip.chips.length || strip.notes.length ? 8 : 0 }}>
+        <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".05em", textTransform: "uppercase", color: T.accent, background: T.accentSoft, border: `1px solid ${T.accentLine}`, borderRadius: 999, padding: "2px 9px" }}>{strip.pill}</span>
+        {strip.title && <span style={{ fontWeight: 600, color: T.ink, overflowWrap: "anywhere" }}>{strip.title}</span>}
+      </div>
+      {strip.chips.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {strip.chips.map((c, i) => (
+            <span key={i} data-clue-chip={c.tone && c.tone !== c.kind ? `${c.kind}-${c.tone}` : c.kind}
+              style={{ border: "1px solid", borderRadius: 8, padding: "4px 10px", fontSize: 13, fontWeight: 600, color: T.ink2, background: T.paper, borderColor: T.line,
+                ...(CHIP_TONE[c.tone && c.tone !== c.kind ? `${c.kind}-${c.tone}` : c.kind] || {}) }}>
+              {c.label && <small style={{ fontWeight: 600, opacity: 0.7, marginRight: 6, textTransform: "uppercase", fontSize: 10.5, letterSpacing: ".05em" }}>{c.label}</small>}
+              {c.text}
+            </span>
+          ))}
+        </div>
+      )}
+      {strip.notes.map((n, i) => (
+        <div key={i} data-clue-note={n.tone || "info"}
+          style={{ marginTop: 8, padding: "6px 10px", borderLeft: `3px solid ${T.accentLine}`, background: T.paper, borderRadius: "0 8px 8px 0", fontSize: 13, color: T.ink2, overflowWrap: "anywhere", ...(NOTE_TONE[n.tone] || {}) }}>
+          {n.text}
+          {n.url && <> <a href={n.url} target="_blank" rel="noopener" style={{ color: "inherit", textDecoration: "underline", fontWeight: 600 }}>Open Find My Plan</a></>}
+        </div>
+      ))}
+      {strip.source && <div style={{ marginTop: 8, fontSize: 11.5, color: T.muted }}>Source: {strip.source}</div>}
+    </div>
+  );
+}
+
 /**
  * One assistant reply: its text, the coverage card(s) right after the coverage line (a mixed
  * coverage + coding reply puts the coding section after the card), then copy + flag.
@@ -86,10 +135,15 @@ export function AskCards({ messages, index }) {
 export default function AskReply({ messages, index, flagUrl, renderText }) {
   const msg = messages[index] || {};
   const hasCards = Array.isArray(msg.cards) && msg.cards.length > 0;
-  const { head, coding } = hasCards ? splitCoverageReply(msg.content) : { head: msg.content, coding: "" };
+  // The card clue is drawn as chips. Its plain line leaves the text on screen only; msg.content is untouched.
+  const strip = clueStrip(msg);
+  const shown = strip ? strip.text : msg.content;
+  const { head, coding } = hasCards ? splitCoverageReply(shown) : { head: shown, coding: "" };
   return (
     <div data-ask-extras="1" style={{ minWidth: 0 }}>
-      {renderText(head)}
+      {!hasCards && <ClueStrip strip={strip} />}
+      {head ? renderText(head) : null}
+      {hasCards && <ClueStrip strip={strip} />}
       <AskCards messages={messages} index={index} />
       {coding && <div style={{ marginTop: 10 }}>{renderText(coding)}</div>}
       <CopyCoverageButton text={msg.copyText} />
