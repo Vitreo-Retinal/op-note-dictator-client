@@ -14,7 +14,11 @@ const PROCEDURES = [
   { id: "buckle_ppv", label: "Scleral Buckle + PPV" },
   { id: "ppv_vh", label: "PPV for VH / Floaters" },
   { id: "ppv_iol", label: "PPV + IOL Exchange (AC-IOL)" },
+  { id: "laser_tear", label: "Laser Retinopexy (Retinal Tear)", office: true },
 ];
+
+// Office procedures skip the OR-only fields (MAC/block anesthesia, vitreous highlight).
+const OR_ONLY_FIELDS = new Set(["anesthesia", "vitreousHighlight"]);
 
 /* ── Fields ───────────────────────────────────────────────────── */
 const COMMON_FIELDS = [
@@ -96,6 +100,16 @@ const PROCEDURE_FIELDS = {
     { id: "peripheralFinding", label: "Peripheral Finding", type: "select", options: ["none", "hole", "tear", "lattice degeneration", "other"] },
     { id: "peripheralDetail", label: "Finding Location/Detail", type: "text", placeholder: "e.g., at 6 o'clock, superotemporal" },
     { id: "performLaser", label: "Endolaser", type: "select", options: ["no", "yes"] },
+  ],
+  laser_tear: [
+    { id: "breakType", label: "Lesion", type: "select", options: ["horseshoe tear", "atrophic hole", "operculated hole", "lattice degeneration with atrophic holes", "other"] },
+    { id: "breakDetail", label: "Location/Detail", type: "text", placeholder: "e.g., superotemporal at 10 o'clock" },
+    { id: "srfCuff", label: "Subretinal Fluid", type: "select", options: ["none", "small cuff of subretinal fluid"] },
+    { id: "laserDelivery", label: "Delivery", type: "select", options: ["slit lamp with three-mirror contact lens", "laser indirect ophthalmoscope with scleral depression"] },
+    { id: "laserAnesthesia", label: "Anesthesia", type: "select", options: ["Topical proparacaine", "Topical tetracaine"] },
+    { id: "laserRows", label: "Rows of Laser", type: "select", options: ["3", "2-3", "3-4"] },
+    { id: "laserSettings", label: "Laser Settings (optional)", type: "text", placeholder: "e.g., 200 mW, 200 µm, 0.1 s, 250 spots" },
+    { id: "laserFollowUp", label: "Follow-up", type: "select", options: ["2 weeks", "1 week", "3 weeks", "4 weeks"] },
   ],
 };
 
@@ -557,6 +571,66 @@ A thorough peripheral vitreous dissection was performed with scleral depression.
 ${laserBlock}${faxBlock}${standardClosure(f, gasExchangeLine(tamponade), { suture: tamponade !== "none" })}`;
 }
 
+function generateLaserTear(f) {
+  const name = f.patientName || "[Patient Name]";
+  const mrn = f.mrn || "[MRN]";
+  const dob = f.dob || "[DOB]";
+  const dos = f.dos || "[Date]";
+  const comp = f.complications || "None";
+  const type = f.breakType || "horseshoe tear";
+  const detail = (f.breakDetail || "").trim();
+  const cuff = f.srfCuff === "small cuff of subretinal fluid";
+  const delivery = f.laserDelivery || "slit lamp with three-mirror contact lens";
+  const anesthesia = f.laserAnesthesia || "Topical proparacaine";
+  const rows = f.laserRows || "3";
+  const settings = (f.laserSettings || "").trim();
+  const fu = f.laserFollowUp || "2 weeks";
+  const eye = lat(f);
+
+  const diagByType = {
+    "horseshoe tear": "Horseshoe retinal tear",
+    "atrophic hole": "Atrophic retinal hole",
+    "operculated hole": "Operculated retinal hole",
+    "lattice degeneration with atrophic holes": "Lattice degeneration with atrophic holes",
+  };
+  const diagnosis = type === "other" ? (detail || "Retinal break") : diagByType[type];
+  const lesion = type === "other" ? (detail || "retinal break") : type;
+  const lesionLoc = type !== "other" && detail ? `${lesion} ${detail}` : lesion;
+  const lesionArticle = /^[aeiou]/i.test(lesionLoc) ? "an" : "a";
+  const plural = type === "lattice degeneration with atrophic holes";
+
+  const deliveryText = delivery.startsWith("laser indirect")
+    ? "The laser indirect ophthalmoscope was used with a 20 diopter lens and scleral depression."
+    : "A three-mirror contact lens with a coupling agent was placed on the eye at the slit lamp laser.";
+  const cuffText = cuff ? " and its cuff of subretinal fluid" : "";
+  const settingsText = settings ? ` Laser settings: ${settings}.` : "";
+
+  return `Patient name: ${name}
+MRN: ${mrn}
+DOB: ${dob}
+Date of procedure: ${dos}
+Surgeon: Marianeli Rodriguez, MD, PhD
+
+Pre-operative diagnosis: ${diagnosis} ${eye} eye
+Post-operative diagnosis: ${diagnosis} ${eye} eye
+
+Procedures ${latAbbr(f)}
+1. Laser retinopexy (prophylaxis of retinal ${plural ? "breaks" : "break"})
+
+Type of anesthesia: ${anesthesia}
+Complications: ${comp}
+Estimated blood loss: none
+Specimens: None
+
+Brief History:
+This ${calcAge(f)} y/o patient was found to have ${lesionArticle} ${lesionLoc} in the ${eye} eye. The risks, benefits and alternatives to laser retinopexy were discussed in detail including the risk for pain, inflammation, bleeding, elevated intraocular pressure, epiretinal membrane, new retinal tears or retinal detachment despite treatment, vision loss, need for additional treatment or surgery, among others. All questions were answered and the patient elected to proceed and signed the consent form.
+
+Description of Procedure:
+The patient's pupil was dilated and the correct eye was confirmed. A time out was performed to confirm the correct patient, eye, procedure and any allergies. ${anesthesia} was instilled in the ${eye} eye. ${deliveryText}
+Using the 532 nm green laser, ${rows} confluent rows of laser photocoagulation were applied surrounding the ${lesion}${cuffText}${type === "horseshoe tear" ? ", extending anteriorly to the ora serrata" : ""}. Good laser uptake was noted.${settingsText}
+${/^none\.?$/i.test(comp.trim()) ? "The patient tolerated the procedure well without any complications." : "The patient tolerated the procedure."} Post-laser instructions were reviewed, including the warning signs of retinal detachment (new flashes, new floaters, or a curtain or shadow in the vision), and the patient was instructed to call immediately if any of these occur. The patient was instructed to follow up in clinic in ${fu}.`;
+}
+
 function generateIOL(f) {
   const pvd = f.pvd || "was created by gentle aspiration over the optic nerve";
   const originalIol = f.originalIol || "dislocated posterior chamber IOL";
@@ -606,6 +680,7 @@ function generateNote(procId, f) {
     case "buckle_ppv": return generateBucklePPV(f);
     case "ppv_vh": return generateVH(f);
     case "ppv_iol": return generateIOL(f);
+    case "laser_tear": return generateLaserTear(f);
     default: return "";
   }
 }
@@ -788,6 +863,10 @@ export default function OpNoteDictator({ onBack, embedded = false, backLabel = "
   const note = editedNote || generatedNote;
   const updateField = (id, val) => { setNoteEdited(false); setFields(prev => ({ ...prev, [id]: val })); };
   const procFields = PROCEDURE_FIELDS[selectedProc] || [];
+  const isOffice = !!PROCEDURES.find(p => p.id === selectedProc)?.office;
+  const commonFields = isOffice
+    ? COMMON_FIELDS.filter(cf => !OR_ONLY_FIELDS.has(cf.id)).map(cf => cf.id === "dos" ? { ...cf, label: "Date of Procedure" } : cf)
+    : COMMON_FIELDS;
 
   // ── Call state ──────────────────────────────────────────────────
   const [phoneNumber] = useState("+18008686224"); // the dictation line (display only)
@@ -926,7 +1005,7 @@ export default function OpNoteDictator({ onBack, embedded = false, backLabel = "
           {/* Form */}
           <h2 style={{ ...styles.sectionLabel, marginTop: 0 }}>Patient</h2>
           <div className="vra-row2" style={styles.grid}>
-            {COMMON_FIELDS.map(renderField)}
+            {commonFields.map(renderField)}
           </div>
 
           <h2 style={styles.sectionLabel}>Procedure Details</h2>
@@ -988,7 +1067,7 @@ export default function OpNoteDictator({ onBack, embedded = false, backLabel = "
           {/* Editable Note */}
           <div className="vra-editor" style={styles.noteCard}>
             <div style={styles.noteHead}>
-              <span style={styles.previewTitle}>Operative Note</span>
+              <span style={styles.previewTitle}>{isOffice ? "Procedure Note" : "Operative Note"}</span>
               {noteEdited && <span style={chip("amber")}>edited</span>}
               <div style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
                 {noteEdited && (
