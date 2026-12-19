@@ -942,6 +942,9 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
       parsed.safetyFlags = Array.isArray(data.safetyFlags) ? data.safetyFlags : [];
       parsed.hpi = data.hpi || null; // Sep 2026, per Mari — only present when intakeText was sent
       parsed.coverage = Array.isArray(data.coverage) ? data.coverage : null; // Oct 2026 — structured coverage (older servers omit it)
+      // R5 (Dec 2026): the coverage lookup failed — say so instead of showing nothing (no card used to
+      // look like "no coverage issue"). Hub-only, never copied. Older servers omit it.
+      parsed.coverageUnavailable = data.coverageUnavailable && typeof data.coverageUnavailable.text === "string" ? data.coverageUnavailable.text : null;
       parsed.noteId = typeof data.noteId === "string" ? data.noteId : null; // Oct 2026 — shadow coder ledger id (older servers omit it)
       parsed.flagged = !!data.flagged; // true when the dictation carried a "flag: …" line
       // Nov 5 2026 — injection days only: which visit-code family was used and why, the hub-only
@@ -2443,6 +2446,13 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
                     Never copied; "+ Add" puts a line in the Plan. src/AdvisorStrip.jsx.
                     Nov 6 2026: + VRA trial cards and the study-patient reminder (src/lib/trialCard.js). */}
                 <AdvisorStrip cards={[...advisorCards(noteBody, icd10Codes || []), ...buildTrialCards(noteBody, icd10Codes || [], trialRows)]} added={advisorAdded} onAdd={addAdvisorLine} onPrintPamphlet={printIrdPamphlet} />
+
+                {/* R5 (Dec 2026): coverage lookup failed → a visible card, never silence. */}
+                {result.coverageUnavailable && (
+                  <div data-testid="coverage-unavailable" style={{ marginTop: 12, padding: "10px 12px", borderRadius: 8, background: T.amberSoft, border: `1px solid ${T.amber}`, color: T.ink, fontSize: 13.5 }}>
+                    <b style={{ color: T.amber }}>Coverage check unavailable.</b> {result.coverageUnavailable.replace(/^Coverage check unavailable\s*[—-]\s*/, "")}
+                  </div>
+                )}
 
                 {/* Coverage reference(s) — server appends these to the note text */}
                 {Array.isArray(result.coverage) && result.coverage.length > 0
