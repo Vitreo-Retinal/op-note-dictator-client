@@ -16,6 +16,8 @@ import { RoleBadge, roleColor } from "./roleIcons.jsx";
 import HomePhone from "./HomePhone.jsx";
 import { LeaSchedulePage, useLeaSchedule } from "./LeaSchedule.jsx";
 import { makeUnlockStore, setHubToken, readHubToken } from "./lib/hubUnlock.js";
+import ErrorBoundary from "./ErrorBoundary.jsx";
+import { clearDictationDraft } from "./lib/dictationDraft.js";
 
 // ── LEA Hub (Oct 2026, approved mockup "retina-rx-front-mockup") ─────
 // Lexington Eye's hub: the VRA hub client running in "LEA" mode under
@@ -350,7 +352,7 @@ export default function LeaApp() {
   // LEA sign-in gone (401 from the hub API, or it ran out): forget it and
   // show the LEA password screen again.
   const expireLea = (msg) => {
-    storeLeaToken(null); clearHubToken(); leaUnlock().clear();
+    storeLeaToken(null); clearHubToken(); leaUnlock().clear(); clearDictationDraft(); // Dec 2026: unsent dictation goes too
     setLea(null); setRole(null); setPage("home"); setActiveSurgeon(null); setUnlockedId(null); setOnboarding(false);
     setNotice(msg || "");
   };
@@ -435,7 +437,7 @@ export default function LeaApp() {
     if (unlockedDoc && doc.id === unlockedDoc.id) { setActiveSurgeon(leaDoctor(unlockedDoc)); setPage("doctor"); return; }
     setActiveSurgeon(leaDoctor(doc)); setPage("pin");
   };
-  const lock = () => { setUnlockedId(null); leaUnlock().clear(); setActiveSurgeon(null); resetToken(); };
+  const lock = () => { setUnlockedId(null); leaUnlock().clear(); setActiveSurgeon(null); resetToken(); clearDictationDraft(); };
   // The unlock is kept on every device (it lasts the day; Home has a Lock button).
   const leaveDoctor = () => { setActiveSurgeon(null); setPage(phone ? "notes" : "home"); };
   const switchView = () => { lock(); setRole(null); setOnboarding(false); setPage("home"); };
@@ -495,7 +497,8 @@ export default function LeaApp() {
     );
   }
 
-  if (!phone) return content;
+  // Crash guard (Dec 2026): one broken page, not a blank hub (ErrorBoundary.jsx).
+  if (!phone) return <ErrorBoundary key={page} area={`lea:${page}`}>{content}</ErrorBoundary>;
 
   // ── Phone shell ──
   const noteOpen = !!(activeSurgeon && unlockedId === activeSurgeon.id);
@@ -510,12 +513,14 @@ export default function LeaApp() {
   return (
     <PhoneShell active={TAB_OF[page] || "home"} onTab={onTab} tabIds={TABS_BY_ROLE[role]} brand={<LeaBrand />} homeSub={homeSub}>
       <PhoneCtx.Provider value={{ phone: true, tabRoot: TAB_ROOTS.has(page) }}>
-        {page === "doctor" && noteOpen ? null : content}
+        {page === "doctor" && noteOpen ? null : <ErrorBoundary key={page} area={`lea:${page}`}>{content}</ErrorBoundary>}
       </PhoneCtx.Provider>
       {noteOpen && (
         <div style={{ display: page === "doctor" ? "block" : "none" }}>
           <PhoneCtx.Provider value={{ phone: true, tabRoot: false }}>
-            <ClinicNoteGenerator key={activeSurgeon.id} onBack={leaveDoctor} surgeon={activeSurgeon} />
+            <ErrorBoundary key={activeSurgeon.id} area="lea:doctor">
+              <ClinicNoteGenerator key={activeSurgeon.id} onBack={leaveDoctor} surgeon={activeSurgeon} />
+            </ErrorBoundary>
           </PhoneCtx.Provider>
         </div>
       )}

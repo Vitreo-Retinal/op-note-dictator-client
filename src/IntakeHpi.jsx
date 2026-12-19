@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { S, T, btn, btnSm, chip, field, secHead } from "./theme.js";
 import PageBar, { wrap } from "./PageBar.jsx";
 import { AlertIcon, CopyIcon, ChevronRightIcon, ChevronDownIcon } from "./icons.jsx";
+import { readHubJson, hubErrorText, MSG as NET_MSG } from "./lib/netGuard.js"; // plain error wording (Dec 2026)
 
 // ── Intake CC/HPI — tech-facing tool (Sep 2026, per Mari) ────────────
 // WHY: the OCB $3.9M FCA settlement (DOJ, Jul 31 2026) turned modifier-25 on
@@ -78,14 +79,14 @@ export default function IntakeHpi({ onBack }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(checkOnly ? { intakeText: intakeText.trim(), checkOnly: true } : { intakeText: intakeText.trim() }),
       });
-      const data = await res.json();
+      const data = await readHubJson(res); // non-2xx → plain wording below (Dec 2026)
       if (data.error) throw new Error(data.error.message || data.error);
       setHpi(data.hpi || null);
       setFlags(Array.isArray(data.flags) ? data.flags : []);
       setCheckedOnly(!!checkOnly);
       setRan(true);
     } catch (e) {
-      setError(e.message || String(e));
+      setError(hubErrorText(e, e && e.name === "SyntaxError" ? NET_MSG.server : (e && e.message) || String(e)));
     } finally {
       setLoading(false);
     }

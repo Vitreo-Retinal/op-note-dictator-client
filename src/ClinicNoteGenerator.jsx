@@ -33,6 +33,8 @@ import { normalizeObservationSwitch, observationSwitchSummary, toggleObservation
 import { parseWellpointReminder, wellpointReminderFor } from "./lib/wellpointReminder.js"; // Vabysmo + traditional Medicare: Wellpoint reminder (Nov 6 2026)
 import { parseDecemberVisit, parseDecemberSwitch, decemberRequest, decemberFlagAfter, decemberStripFor } from "./lib/decemberVisit.js"; // "December visit?" switch, Jan 1-15 2027 (Nov 21 2026)
 import { startLiveSession, liveDictationSupported, readHubToken } from "./lib/liveDictationSession.js";
+import { readHubJson, hubErrorText, MSG as NET_MSG } from "./lib/netGuard.js"; // timeouts + plain error wording (Dec 2026)
+import { dictationDraft, hasUnsentDictation } from "./lib/dictationDraft.js"; // unsent dictation, this tab only (Dec 2026)
 
 // Tabs shown on phones (everything else is desktop-only).
 const PHONE_TABS = ["input", "output", "evidence"]; // Coding lives in the bottom tab bar on phone (same AI assistant, reimbursement shown once PIN-unlocked)
@@ -168,10 +170,19 @@ function buildPbmNote(f) {
 
 
 // ── Component ───────────────────────────────────────────────────────
+// First mount in this page load? (a later mount is a trip back into the doctor space, not a reload)
+let mountedThisLoad = false;
+
 export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
   const { phone } = usePhone(); // phone shell: in-page heading instead of the app bar
-  const [mode, setMode] = useState("generate"); // generate | optimize
-  const [note, setNote] = useState("");
+  // Unsent dictation kept in this tab (Dec 2026, Mari: "Keep it in this tab only") —
+  // sessionStorage, input boxes only (lib/dictationDraft.js). Restored on mount.
+  const [restoredDraft] = useState(() => dictationDraft().read(surgeon && surgeon.id));
+  const [draftNotice, setDraftNotice] = useState(() => (restoredDraft
+    ? (mountedThisLoad ? "Restored your unsent dictation." : "Restored your unsent dictation from before the page reloaded.")
+    : ""));
+  const [mode, setMode] = useState(() => (restoredDraft ? restoredDraft.mode : "generate")); // generate | optimize
+  const [note, setNote] = useState(() => (restoredDraft ? restoredDraft.note : ""));
   const noteState = note; // run() reads the dictation through this (it may override it)
   const [timeSpent, setTimeSpent] = useState(""); // optional — minutes spent with patient
   // ── Modifier-25 audit-proofing (Sep 2026, per Mari) ───────────────
@@ -180,7 +191,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
   // "8-week visit") reads to an auditor as an exam that merely confirms a
   // planned procedure. Pasting the tech's intake line here gets a purpose-neutral
   // CC/HPI back in the same API call as the A/P. Per-visit, like the note itself.
-  const [intakeText, setIntakeText] = useState("");
+  const [intakeText, setIntakeText] = useState(() => (restoredDraft ? restoredDraft.intake : ""));
   const [result, setResult] = useState(null);
   // Advisor strip (Oct 29 2026): ids of lines already added to the Plan for THIS note,
   // and the line to flash gold for a moment after "+ Add".
@@ -248,6 +259,14 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
   const lastCursorRef = useRef(null);        // last cursor position in the note (null = append at end)
   const recordingPurposeRef = useRef("insert"); // "insert" (into note) | "edit" (spoken instruction) | "pbm" (session fields)
   const runRef = useRef(null);               // set below, lets dictation auto-trigger a regenerate
+  // Failed transcription (Dec 2026): the recording is kept in memory (never storage) for
+  // ONE retry of the same audio. Dropped after a success, a New note or a new recording.
+  const failedAudioRef = useRef(null);       // { blob, purpose } | null
+  const [transcribeFail, setTranscribeFail] = useState(null); // null = none; else the plain reason ("" if none)
+  const [staleResult, setStaleResult] = useState(false); // a failed Generate put the previous note back
+  const generatedFromRef = useRef(null);     // the dictation the note on screen was made from (Dec 2026)
+  const unsentRef = useRef(false);           // unsent dictation / recording running → warn before leaving
+  const draftArmedRef = useRef(!!restoredDraft); // the boxes changed since the draft was last cleared
   // Live dictation (Oct 2026, lib/liveDictation.js): words appear while the doctor
   // talks — regular Dictate only, allow-listed doctors only (MR). The MediaRecorder
   // above keeps recording in parallel; any live failure → the batch path as before.
@@ -287,9 +306,9 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transcript: text }),
       });
-      const data = await resp.json();
-      if (!data.success || !data.fields) {
-        setPbmExtractError(data.error || "Could not read session details from dictation.");
+      const data = await readHubJson(resp);
+      if (!data || !data.success || !data.fields) {
+        setPbmExtractError((data && data.error) || "Could not read session details from dictation.");
         return;
       }
       const f = data.fields;
@@ -302,7 +321,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
       if (f.next) setPbmNext(f.next);
       if (f.proceduralist) setPbmProceduralist(f.proceduralist);
     } catch (e) {
-      setPbmExtractError("Field extraction error: " + e.message);
+      setPbmExtractError(hubErrorText(e, "Could not read session details from dictation."));
     } finally {
       setPbmExtracting(false);
     }
@@ -333,8 +352,67 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
     });
   };
 
+  // Send a recording to /api/transcribe and deliver the text. On failure (non-2xx, timeout,
+  // network) the blob is kept for one "Try again" (Dec 2026). Plain setters/refs only — the
+  // memoized startRecording below calls the first render's copy.
+  async function transcribeBlob(audioBlob, purpose) {
+    recordingPurposeRef.current = purpose;
+    setIsTranscribing(true);
+    const fail = (reason) => {
+      failedAudioRef.current = { blob: audioBlob, purpose };
+      setTranscribeFail(reason || "");
+    };
+    try {
+      // ONE round trip (Sep 2026): the server transcribes AND cleans up
+      // (?cleanup=1 → { transcript, cleaned }). Pass the recording purpose so
+      // the server can use the short command-oriented prompt for "Dictate an
+      // Edit" (short clips fare worse with the full note glossary).
+      const resp = await fetch(`${API_BASE}/api/transcribe?purpose=${encodeURIComponent(purpose)}&cleanup=1`, {
+        method: "POST",
+        headers: { "Content-Type": "audio/webm" },
+        body: audioBlob,
+      });
+      const data = await readHubJson(resp);
+      if (data && data.success && data.transcript) {
+        failedAudioRef.current = null; setTranscribeFail(null);
+      }
+      if (data && data.success && data.transcript && "cleaned" in data) {
+        deliverTranscript(data.cleaned || data.transcript);
+      } else if (data && data.success && data.transcript) {
+        // Older server (no `cleaned` field): the original two-step flow —
+        // clean up medical terminology via /api/cleanup-transcript.
+        try {
+          const cleanResp = await fetch(`${API_BASE}/api/cleanup-transcript`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ transcript: data.transcript }),
+          });
+          const cleanData = await cleanResp.json();
+          const finalText = cleanData.success && cleanData.cleaned ? cleanData.cleaned : data.transcript;
+          deliverTranscript(finalText);
+        } catch {
+          // If cleanup fails, use raw transcript
+          deliverTranscript(data.transcript);
+        }
+      } else {
+        fail(data && typeof data.error === "string" ? data.error : "");
+      }
+    } catch (e) {
+      fail(hubErrorText(e, ""));
+    }
+    setIsTranscribing(false);
+  }
+  function retryTranscription() {
+    const f = failedAudioRef.current;
+    if (!f || isTranscribing || isRecording) return;
+    failedAudioRef.current = null; // one retry of the same audio
+    setTranscribeFail(null);
+    transcribeBlob(f.blob, f.purpose);
+  }
+
   const startRecording = useCallback(async (purpose) => {
     recordingPurposeRef.current = purpose === "edit" ? "edit" : purpose === "pbm" ? "pbm" : "insert";
+    failedAudioRef.current = null; setTranscribeFail(null); // a new recording replaces a failed one
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
@@ -367,42 +445,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
             return;
           }
         }
-        try {
-          // ONE round trip (Sep 2026): the server transcribes AND cleans up
-          // (?cleanup=1 → { transcript, cleaned }). Pass the recording purpose so
-          // the server can use the short command-oriented prompt for "Dictate an
-          // Edit" (short clips fare worse with the full note glossary).
-          const resp = await fetch(`${API_BASE}/api/transcribe?purpose=${encodeURIComponent(recordingPurposeRef.current)}&cleanup=1`, {
-            method: "POST",
-            headers: { "Content-Type": "audio/webm" },
-            body: audioBlob,
-          });
-          const data = await resp.json();
-          if (data.success && data.transcript && "cleaned" in data) {
-            deliverTranscript(data.cleaned || data.transcript);
-          } else if (data.success && data.transcript) {
-            // Older server (no `cleaned` field): the original two-step flow —
-            // clean up medical terminology via /api/cleanup-transcript.
-            try {
-              const cleanResp = await fetch(`${API_BASE}/api/cleanup-transcript`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ transcript: data.transcript }),
-              });
-              const cleanData = await cleanResp.json();
-              const finalText = cleanData.success && cleanData.cleaned ? cleanData.cleaned : data.transcript;
-              deliverTranscript(finalText);
-            } catch {
-              // If cleanup fails, use raw transcript
-              deliverTranscript(data.transcript);
-            }
-          } else {
-            setError(data.error || "Transcription failed");
-          }
-        } catch (e) {
-          setError("Transcription error: " + e.message);
-        }
-        setIsTranscribing(false);
+        await transcribeBlob(audioBlob, recordingPurposeRef.current);
       };
       liveRef.current = null;
       if (liveDictationAllowed(surgeonIdRef.current, recordingPurposeRef.current) && liveDictationSupported()) {
@@ -842,7 +885,10 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
     const note = typeof dictationOverride === "string" ? dictationOverride : noteState;
     if (!note.trim()) return;
     sendPendingFlag(); // typed flag for the note being replaced goes out first (not awaited)
-    setLoading(true); setError(""); setResult(null); setAdvisorAdded(new Set());
+    // Dec 2026: a failed Generate puts the previous note back (with the error above it);
+    // only a success replaces it. The screen while loading is unchanged.
+    const prevResult = result, prevAdded = advisorAdded;
+    setLoading(true); setError(""); setResult(null); setAdvisorAdded(new Set()); setStaleResult(false);
     setFlagOpen(false); setFlagReason("");
     try {
       // System prompt now lives server-side (server/prompts/note-generator-prompt.js, July 2026).
@@ -888,7 +934,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
           ...decemberRequest(decRef.current),
         }),
       });
-      const data = await res.json();
+      const data = await readHubJson(res); // non-2xx → plain wording below (Dec 2026)
       if (data.error) throw new Error(data.error.message || data.error);
       const text = (data.content || []).map(b => b.text || "").join("");
       if (!text.includes("---CODE---")) throw new Error("Unexpected response format. First 300 chars: " + text.substring(0, 300));
@@ -896,6 +942,9 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
       parsed.safetyFlags = Array.isArray(data.safetyFlags) ? data.safetyFlags : [];
       parsed.hpi = data.hpi || null; // Sep 2026, per Mari — only present when intakeText was sent
       parsed.coverage = Array.isArray(data.coverage) ? data.coverage : null; // Oct 2026 — structured coverage (older servers omit it)
+      // R5 (Dec 2026): the coverage lookup failed — say so instead of showing nothing (no card used to
+      // look like "no coverage issue"). Hub-only, never copied. Older servers omit it.
+      parsed.coverageUnavailable = data.coverageUnavailable && typeof data.coverageUnavailable.text === "string" ? data.coverageUnavailable.text : null;
       parsed.noteId = typeof data.noteId === "string" ? data.noteId : null; // Oct 2026 — shadow coder ledger id (older servers omit it)
       parsed.flagged = !!data.flagged; // true when the dictation carried a "flag: …" line
       // Nov 5 2026 — injection days only: which visit-code family was used and why, the hub-only
@@ -918,6 +967,8 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
       decRef.current = decemberFlagAfter(decRef.current, parsed.decemberSwitch);
       setSecondDxText("");
       setResult(parsed);
+      generatedFromRef.current = note; // this dictation has produced a note (no leave warning)
+      setDraftNotice("");
       setTab("output");
       if (edit) setPendingEdit(""); // spoken edit applied — clear the banner
 
@@ -928,7 +979,11 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
         setIcd10Codes([]);
       }
     } catch (e) {
-      setError(e.message || String(e));
+      // Plain wording for timeouts / network / 429 / 5xx (lib/netGuard.js); other errors as before.
+      setError(hubErrorText(e, e && e.name === "SyntaxError" ? NET_MSG.server
+        : e && e.status ? "The hub could not make this note. Your dictation is still here — try again."
+        : (e && e.message) || String(e)));
+      if (prevResult) { setResult((r) => r || prevResult); setAdvisorAdded(prevAdded); setStaleResult(true); }
     } finally {
       setLoading(false);
     }
@@ -993,7 +1048,10 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
     lgRef.current = { choice: null, tapped: false, def: lgDefault };
     setLgTapped(false); setLgChoice(null); setLgSaving("");
     decRef.current = false; // the December switch is for one note
-    setTab("input"); setResult(null); setAdvisorAdded(new Set());
+    setTab("input"); setResult(null); setAdvisorAdded(new Set()); setStaleResult(false);
+    // Dec 2026: the next patient — forget the tab's saved dictation and any kept recording.
+    dictationDraft().clear(); draftArmedRef.current = false; setDraftNotice("");
+    failedAudioRef.current = null; setTranscribeFail(null);
   }
 
   // Leaving the page (Back to hub/doctors, phone tab bar) unmounts this screen:
@@ -1005,6 +1063,37 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
   }, []);
 
   runRef.current = run; // lets the dictation pipeline auto-trigger a regenerate with a spoken edit
+
+  // ── Unsent dictation: keep it in this tab, warn before leaving (Dec 2026) ──
+  // sessionStorage only (one key, lib/dictationDraft.js), debounced 1 s, plus a last
+  // save on pagehide. Input boxes only — never the generated note, cards or audio.
+  const draftRef = useRef(null);
+  draftRef.current = { note, intake: intakeText, mode };
+  const draftSid = surgeon && surgeon.id;
+  const draftFirstRun = useRef(true);
+  useEffect(() => {
+    if (draftFirstRun.current) { draftFirstRun.current = false; mountedThisLoad = true; return undefined; }
+    draftArmedRef.current = true;
+    const t = setTimeout(() => dictationDraft().save(draftSid, draftRef.current), 1000);
+    return () => clearTimeout(t);
+  }, [note, intakeText, mode, draftSid]);
+  unsentRef.current = hasUnsentDictation({ note, generatedFrom: generatedFromRef.current, recording: isRecording, transcribing: isTranscribing });
+  useEffect(() => {
+    const onLeave = () => { if (draftArmedRef.current) dictationDraft().save(draftSid, draftRef.current); };
+    const onBeforeUnload = (e) => {
+      onLeave();
+      if (!unsentRef.current) return undefined;
+      e.preventDefault();
+      e.returnValue = ""; // the browser shows its own "Leave site?" prompt
+      return "";
+    };
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [draftSid]);
 
   // ── Generate click: deterministic pre-flight before any network call ──
   // Generate mode only (optimize gets pasted full notes; PBM never calls the AI).
@@ -1091,7 +1180,8 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      console.error("Pamphlet download error:", e && e.message);
+      console.error("Pamphlet download error:", e && e.name);
+      if (e && e.hubKind) throw new Error(hubErrorText(e)); // Dec 2026: plain wording for timeout / network
       throw e; // the strip shows the error next to the button
     }
   }
@@ -1548,6 +1638,27 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
             )}
             </div>
 
+            {/* Dec 2026: the unsent dictation came back from this tab's draft (hub only) */}
+            {draftNotice && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, fontSize: 12.5, color: T.muted }}>
+                <span>{draftNotice}</span>
+                <button onClick={() => setDraftNotice("")} aria-label="Dismiss" style={{ background: "none", border: "none", color: T.muted, cursor: "pointer", fontSize: 13, padding: "0 4px" }}>✕</button>
+              </div>
+            )}
+            {/* Dec 2026: transcription failed — the recording is kept for one retry */}
+            {transcribeFail !== null ? (
+              <div role="alert" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", color: T.red, fontSize: 13, background: T.redSoft, padding: "8px 12px", borderRadius: T.r, border: "1px solid #F0C4BF", marginTop: 10 }}>
+                <span style={{ flex: "1 1 200px", minWidth: 0 }}>
+                  <b style={{ fontWeight: 600 }}>Transcription failed.</b>{transcribeFail ? ` ${transcribeFail}` : ""}
+                </span>
+                {failedAudioRef.current && (
+                  <button onClick={retryTranscription} disabled={isTranscribing || isRecording} style={btnSm("secondary", { color: T.red, borderColor: "#F0C4BF" })}>
+                    Try again
+                  </button>
+                )}
+              </div>
+            ) : null}
+
             {mode !== "pbm" && (<>
             {/* Injection-day visit code (Nov 5 2026): E/M | Eye code. A typed "eye code" / "99214"
                 in the dictation wins; from Jan 1 2027 the server may pre-select the eye code
@@ -1744,7 +1855,7 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
                 <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
                   {!isRecording && note.trim() && (
                     <button
-                      onClick={() => { setNote(""); setIntakeText(""); setError(""); setPendingEdit(""); if (noteRef.current) noteRef.current.focus(); }}
+                      onClick={() => { setNote(""); setIntakeText(""); setError(""); setPendingEdit(""); setDraftNotice(""); dictationDraft().clear(); if (noteRef.current) noteRef.current.focus(); }}
                       title="Clear the input box"
                       style={btnSm("secondary", { color: T.ink2, ...(phone ? { background: "none", border: "none", padding: "6px 6px", height: 32, fontSize: 13 } : {}) })}
                     >✕ Clear</button>
@@ -2034,6 +2145,12 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
                 <div style={{ width: 34, height: 34, border: `3px solid ${T.line}`, borderTopColor: T.accent, borderRadius: "50%", animation: "spin .8s linear infinite", margin: "0 auto 12px" }} />
                 <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
                 Working...
+              </div>
+            )}
+            {/* Dec 2026: a failed Generate keeps the previous note — the error shows above it */}
+            {!loading && error && result && staleResult && (
+              <div role="alert" style={{ color: T.red, fontSize: 13, background: T.redSoft, padding: "10px 14px", borderRadius: T.r, border: "1px solid #F0C4BF", marginBottom: 12 }}>
+                {error} <span style={{ color: T.ink2 }}>The note below is the previous one.</span>
               </div>
             )}
             {!loading && !result && <div style={{ textAlign: "center", padding: "60px 0", color: T.muted }}>Generate or optimize a note first.</div>}
@@ -2329,6 +2446,13 @@ export default function ClinicNoteGenerator({ onBack, surgeon, inputNonce }) {
                     Never copied; "+ Add" puts a line in the Plan. src/AdvisorStrip.jsx.
                     Nov 6 2026: + VRA trial cards and the study-patient reminder (src/lib/trialCard.js). */}
                 <AdvisorStrip cards={[...advisorCards(noteBody, icd10Codes || []), ...buildTrialCards(noteBody, icd10Codes || [], trialRows)]} added={advisorAdded} onAdd={addAdvisorLine} onPrintPamphlet={printIrdPamphlet} />
+
+                {/* R5 (Dec 2026): coverage lookup failed → a visible card, never silence. */}
+                {result.coverageUnavailable && (
+                  <div data-testid="coverage-unavailable" style={{ marginTop: 12, padding: "10px 12px", borderRadius: 8, background: T.amberSoft, border: `1px solid ${T.amber}`, color: T.ink, fontSize: 13.5 }}>
+                    <b style={{ color: T.amber }}>Coverage check unavailable.</b> {result.coverageUnavailable.replace(/^Coverage check unavailable\s*[—-]\s*/, "")}
+                  </div>
+                )}
 
                 {/* Coverage reference(s) — server appends these to the note text */}
                 {Array.isArray(result.coverage) && result.coverage.length > 0
