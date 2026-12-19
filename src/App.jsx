@@ -22,6 +22,8 @@ import logo from "./vra-logo.png";
 import { useIsPhone, isPhoneNow, usePhone, PhoneCtx, PhoneShell, PhoneHeading, PHONE_BODY_H, tabsFor } from "./phone.jsx";
 import { COVERAGE_URL, RX_ORIGIN } from "./lib/retinaRx.js";
 import { makeUnlockStore, setHubToken, readHubToken, readSiteToken, rememberSiteToken } from "./lib/hubUnlock.js";
+import ErrorBoundary from "./ErrorBoundary.jsx";
+import { clearDictationDraft } from "./lib/dictationDraft.js";
 
 // "Change hub" (Oct 2026, per Mari): back to the Retina-Rx landing ("Choose a hub").
 export const goChangeHub = () => location.assign(`${RX_ORIGIN}/`);
@@ -779,6 +781,7 @@ export default function App() {
   // Lock: forget the doctor unlock and go back to the site sign-in token.
   function lock() {
     setUnlocked(null); doctorUnlock().clear(); setActiveSurgeon(null);
+    clearDictationDraft(); // Dec 2026: the tab's unsent dictation goes with the unlock
     const site = readSiteToken(); if (site) setHubToken(site);
   }
   const unlockManager = () => { setMgrDay(localYmd()); if (phone) storeSet(MGR_UNLOCK_KEY, localYmd()); managerToken().save("MANAGER", readHubToken()); };
@@ -905,7 +908,9 @@ export default function App() {
     );
   }
 
-  if (!phone) return content;
+  // Crash guard (Dec 2026): one broken page shows "Something went wrong on this
+  // screen." instead of blanking the whole hub (ErrorBoundary.jsx).
+  if (!phone) return <ErrorBoundary key={page} area={`page:${page}`}>{content}</ErrorBoundary>;
 
   // ── Phone shell ──
   // The note generator stays mounted while the doctor is unlocked, so hopping
@@ -922,12 +927,14 @@ export default function App() {
   return (
     <PhoneShell active={TAB_OF[page] || "home"} onTab={onTab} role={role}>
       <PhoneCtx.Provider value={{ phone: true, tabRoot: TAB_ROOTS.has(page) }}>
-        {page === "doctor" && noteOpen ? null : content}
+        {page === "doctor" && noteOpen ? null : <ErrorBoundary key={page} area={`page:${page}`}>{content}</ErrorBoundary>}
       </PhoneCtx.Provider>
       {noteOpen && (
         <div style={{ display: page === "doctor" ? "block" : "none" }}>
           <PhoneCtx.Provider value={{ phone: true, tabRoot: false }}>
-            <ClinicNoteGenerator key={activeSurgeon.id} onBack={leaveDoctor} surgeon={activeSurgeon} inputNonce={inputNonce} />
+            <ErrorBoundary key={activeSurgeon.id} area="page:doctor">
+              <ClinicNoteGenerator key={activeSurgeon.id} onBack={leaveDoctor} surgeon={activeSurgeon} inputNonce={inputNonce} />
+            </ErrorBoundary>
           </PhoneCtx.Provider>
         </div>
       )}
