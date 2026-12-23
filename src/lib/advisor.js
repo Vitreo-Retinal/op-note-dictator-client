@@ -37,8 +37,10 @@ export function noteAge(note) {
 }
 
 export const IRD_LINKS = [
+  { label: "FFB patient webform (step 1)", url: "https://apps.docusign.com/webforms/us/0f132992298767b23529ebe730de103e" },
   { label: "PreventionGenetics program portal", url: "https://myretinatrackerprogram.preventiongenetics.com" },
   { label: "FFB ordering video", url: "https://youtu.be/4UBcXVFA5Og" },
+  { label: "FFB provider application (once per doctor)", url: "https://forms.cloud.microsoft/r/EuMarwey3N" },
   { label: "Invitae order", url: "https://www.invitae.com/start-order/#/dashboard" },
   { label: "Invitae kit", url: "https://www.invitae.com/request-a-kit" },
   { label: "Invitae consent forms", url: "https://www.invitae.com/forms?tab=Patient%20informed%20consent" },
@@ -54,7 +56,7 @@ export const IRD_COMPARE = [
   ["Genes", "110", "330"],
   ["Results", "About 3–4 weeks", "About 2 weeks"],
   ["Counseling", "InformedDNA, free", "Invitae genetic counselors"],
-  ["Family", "Relatives tested free if a gene is found", "Available; cost varies"],
+  ["Family", "May be free for relatives; check the report", "Available; cost varies"],
   // Nov 2 2026: FFB documents disagree on the look-back window (requisition 3 y, PG page 5 y,
   // FFB FAQ 4 y / since 2016) — no number shown until FFB confirms.
   ["Not eligible", "Known gene, or parent, sibling or child tested in the program. Any prior eye gene panel (32+ genes), exome or genome: check with FFB first (time window unclear)", "—"],
