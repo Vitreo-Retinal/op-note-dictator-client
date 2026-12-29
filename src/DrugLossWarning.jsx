@@ -49,6 +49,7 @@ const Row = ({ r, first, upcoming }) => (
       <span style={{ display: "block", fontSize: 12.5, color: T.muted, marginTop: 1, lineHeight: 1.45 }}>
         {upcoming ? `From ${r.from}: pays` : "Pays"} {r.paid}{r.afterCut ? " after the 2% Medicare cut" : ""}, costs us {r.cost}{!upcoming && r.month ? ` · ${r.month} rate` : ""}
       </span>
+      {r.costDate && <span style={{ display: "block", fontSize: 12.5, color: r.costBehind ? T.amber : T.muted, marginTop: 1 }}>Our cost is from {r.costDate}{r.costBehind ? ", so it may have changed" : ""}</span>}
     </span>
     <span style={{ fontFamily: T.mono, fontSize: 13.5, fontWeight: 600, color: T.red, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>−{r.loss}/dose</span>
   </div>
@@ -76,9 +77,11 @@ export function DrugLossPanel() {
           {view.oldRates.map((o) => `${o.plans.length === 1 ? o.plans[0] : o.payer}, ${o.month || "month unknown"}`).join("; ")}.
         </div>
       )}
-      {view.costOld && <div style={{ ...small, color: T.amber, background: T.amberSoft }}>Our drug costs are from {view.costAsOf}. Ask Brittany for this quarter's costs.</div>}
+      {view.costOld
+        ? <div style={{ ...small, color: T.amber, background: T.amberSoft }}>Our newest drug costs are from {view.costAsOf}. Ask Brittany for this quarter's cost sheet.</div>
+        : view.oldCosts.length > 0 && <div style={{ ...small, color: T.amber, background: T.amberSoft }}>Our cost not checked this quarter: {joinAnd(view.oldCosts.map((o) => `${o.drug} (${o.date})`))}.</div>}
       <div style={{ ...small, color: T.muted, background: T.paper }}>
-        Costs as of {view.costAsOf}, before rebates.{view.noCost.length > 0 ? ` Not checked, no cost on file: ${joinAnd(view.noCost)}.` : ""} Medicare Advantage plans don't publish rates.
+        Newest cost sheet: {view.costAsOf}. Costs are before rebates.{view.noCost.length > 0 ? ` Not checked, no cost on file: ${joinAnd(view.noCost)}.` : ""} Medicare Advantage plans don't publish rates.
       </div>
     </section>
   );

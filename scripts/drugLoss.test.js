@@ -36,3 +36,16 @@ test("nothing wrong → no banner; a bad answer → null, never 'all clear'", ()
   for (const bad of [null, undefined, "x", {}, { losses: null }]) assert.equal(lossView(bad), null);
   assert.equal(lossHeadline(null), null);
 });
+
+test("every line carries the date of our cost, and says when it is older than the price", () => {
+  const v = lossView(data({
+    losses: [row({ cost_as_of: "2026-10-01", cost_behind: false })],
+    upcoming: [row({ effective_from: "2027-01-01", cost_as_of: "2026-10-01", cost_behind: true })],
+    old_costs: [{ drug: "Bevacizumab (Avastin) — per 10 mg", as_of: "2026-01-01" }],
+  }));
+  assert.equal(v.losses[0].costDate, "Oct 1, 2026");
+  assert.equal(v.losses[0].costBehind, false);
+  assert.equal(v.upcoming[0].costBehind, true);
+  assert.deepEqual(v.oldCosts, [{ drug: "Avastin", date: "Jan 1, 2026" }]);
+  assert.deepEqual(lossView(data()).oldCosts, [], "an older server answer still works");
+});
