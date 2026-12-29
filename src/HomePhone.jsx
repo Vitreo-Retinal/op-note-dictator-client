@@ -4,6 +4,7 @@ import { fetchSchedule, scheduleOk, ymdOf, dateOfYmd, shortDate, monDay, doctorH
 import { Pill, DoctorsCard, NextDaysStrip, nextTiles } from "./SchedulePhone.jsx";
 import { ManagersLine, StaffLine } from "./CallBoard.jsx";
 import PhoneText from "./PhoneText.jsx";
+import { DrugLossBanner } from "./DrugLossWarning.jsx";
 import { BriefcaseIcon, LockIcon, ChevronRightIcon, ChatIcon, PhoneIcon, BackIcon, TrialsIcon, DirectoryIcon } from "./icons.jsx";
 
 // ── Phone Home (Oct 2026, approved mockup "home-compact" A + B) ──────
@@ -99,7 +100,7 @@ function alertsOf(days, todayYmd) {
 /**
  * Props: role ("doctor" | "tech" | "manager"), doctor (unlocked surgeon or
  * null), managerOpen (manager PIN passed today), onDictate, onCoverage,
- * onSelectManager, onLock, onSwitch (clears the role → role picker).
+ * onSelectManager, onOpenRates (drug-loss warning), onLock, onSwitch (clears the role → role picker).
  *
  * Roles (Oct 2026): doctor = the view above (two buttons + Manager hub row
  * last). Tech = one full-width "Check coverage", no Dictate, no Manager hub.
@@ -117,7 +118,7 @@ function alertsOf(days, todayYmd) {
 // front desk or Manager hub, and the LEA line kept out of the events. LEA
 // passes its own loaded schedule as `sched`. Both hubs get "Change hub"
 // (onChangeHub) next to "Change view". VRA gets an Imaging row (Nana's sheet).
-export default function HomePhone({ role = "doctor", doctor, managerOpen, onDictate, onCoverage, onSelectManager, onLock, onSwitch, onChangeHub, onOpenSchedule, onOpenDay, onExtensions, onAsk, onTrials, onDirectory, hub = "vra", sched: given }) {
+export default function HomePhone({ role = "doctor", doctor, managerOpen, onDictate, onCoverage, onSelectManager, onOpenRates, onLock, onSwitch, onChangeHub, onOpenSchedule, onOpenDay, onExtensions, onAsk, onTrials, onDirectory, hub = "vra", sched: given }) {
   const lea = hub === "lea";
   const [fetched, setFetched] = useState(null); // null = loading
   const sched = given !== undefined ? given : fetched;
@@ -269,6 +270,9 @@ export default function HomePhone({ role = "doctor", doctor, managerOpen, onDict
           )}
         </div>
       </div>
+
+      {/* Drugs paid below our cost (Dec 2026) — signed-in VRA doctors and managers only */}
+      {!lea && <DrugLossBanner enabled={(isDoctor && !!doctor) || (isManager && !!managerOpen)} onOpen={onOpenRates} style={{ marginTop: 0, marginBottom: 10 }} />}
 
       {/* Manager: the hub is the top row */}
       {isManager && managerRow}

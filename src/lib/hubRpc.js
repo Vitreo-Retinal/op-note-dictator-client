@@ -21,7 +21,7 @@ export const HUB_RPC_FUNCTIONS = Object.freeze([
   "hub_drug_economics_v3", "hub_codes", "hub_networks", "hub_insurance_dict",
   "hub_compare", "hub_rvu", "hub_surgeon_schedule", "hub_call_schedule",
   "hub_rate_plans", "hub_plan_rate", "hub_plan_rate_at",
-  "hub_rvu_at", "hub_medicare_releases",
+  "hub_rvu_at", "hub_medicare_releases", "hub_drug_losses",
 ]);
 
 export async function hubRpc(fn, args = {}, { fetchImpl = (...a) => fetch(...a), base = API_BASE } = {}) {
