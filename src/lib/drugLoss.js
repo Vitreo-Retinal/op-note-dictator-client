@@ -32,6 +32,7 @@ export function lossView(data) {
   const row = (r) => ({
     drug: shortDrug(r.drug), payer: shortPayer(r.payer), paid: price(r.net), cost: price(r.cost), loss: price(r.loss),
     afterCut: Number(r.net) < Number(r.paid), month: monthLabel(r.rate_month), from: dayLabel(r.effective_from), plans: r.plans || [],
+    costDate: dayLabel(r.cost_as_of), costBehind: !!r.cost_behind,
   });
   return {
     losses: list(data, "losses").map(row),
@@ -40,6 +41,8 @@ export function lossView(data) {
     noCost: list(data, "no_cost").map(shortDrug),
     costAsOf: dayLabel(data.cost_as_of),
     costOld: !!data.cost_old,
+    costBehind: [...list(data, "losses"), ...list(data, "upcoming")].some((r) => r.cost_behind),
+    oldCosts: list(data, "old_costs").map((r) => ({ drug: shortDrug(r.drug), date: dayLabel(r.as_of) })),
   };
 }
 
