@@ -7,6 +7,7 @@ import Documents from "./Documents.jsx";
 import RateComparison from "./RateComparison.jsx";
 import IntakeHpi from "./IntakeHpi.jsx";
 import CallBoard from "./CallBoard.jsx";
+import { DrugLossBanner } from "./DrugLossWarning.jsx";
 import DropSchedule from "./DropSchedule.jsx";
 import SchedulePage from "./SchedulePage.jsx";
 import HomePhone from "./HomePhone.jsx";
@@ -99,7 +100,7 @@ function PasswordGate({ onSuccess }) {
 // tech → tools only; manager → Manager's Hub first, then tools;
 // frontdesk → Schedule, Can we inject, Patient education, Documents only.
 // research (Oct 2026) → the Research home (ResearchHome.jsx), desktop and phone.
-export function Homepage({ role = "doctor", roleDoctorId, managerOpen, onSelectTool, onOpenDay, onSelectDoctor, onSelectManager, unlockedDoctor, onDictate, onLock, onSwitch }) {
+export function Homepage({ role = "doctor", roleDoctorId, managerOpen, onSelectTool, onOpenDay, onSelectDoctor, onSelectManager, onOpenRates, unlockedDoctor, onDictate, onLock, onSwitch }) {
   // Oct 2026 — shared VRA Google Calendar view. Rendered as a full-width wide
   // tile at the top of "Tools for everyone"; the six tiles below stay 3 + 3.
   const scheduleTool = {
@@ -189,6 +190,8 @@ export function Homepage({ role = "doctor", roleDoctorId, managerOpen, onSelectT
       </span>
     </button>
   );
+  // Red "paid below our cost" warning: only once a doctor or manager has passed the PIN.
+  const lossOk = (role === "doctor" && !!unlockedDoctor) || (role === "manager" && !!managerOpen);
   // Oct 24 2026: the doctor unlocked today is the big button, and the only one.
   const roleDoc = (role === "doctor" && unlockedDoctor) || SURGEONS.find((d) => d.id === roleDoctorId) || null;
   // Oct 2026 — wide row tiles: Ask (front desk assistant; first for Front desk
@@ -228,7 +231,7 @@ export function Homepage({ role = "doctor", roleDoctorId, managerOpen, onSelectT
       <HomePhone role={role} doctor={role === "doctor" ? unlockedDoctor || null : null} managerOpen={managerOpen}
         onDictate={onDictate} onCoverage={() => onSelectTool("inject")}
         onExtensions={() => onSelectTool("extensions")} onAsk={() => onSelectTool("ask")} onTrials={() => onSelectTool("trials")} onDirectory={() => onSelectTool("directory")}
-        onSelectManager={onSelectManager} onLock={onLock} onSwitch={onSwitch} onChangeHub={goChangeHub}
+        onSelectManager={onSelectManager} onOpenRates={onOpenRates} onLock={onLock} onSwitch={onSwitch} onChangeHub={goChangeHub}
         onOpenSchedule={() => onSelectTool("schedule")} onOpenDay={onOpenDay} />
     );
   }
@@ -264,6 +267,9 @@ export function Homepage({ role = "doctor", roleDoctorId, managerOpen, onSelectT
           doctors={SURGEONS}
           signedInDoctor={role === "doctor" && unlockedDoctor ? unlockedDoctor.id : null}
           doctorHint={role === "doctor" && roleDoc ? roleDoc.id : null} />
+
+        {/* Drugs paid below our cost (Dec 2026) — signed-in doctors and managers only */}
+        <DrugLossBanner enabled={lossOk} onOpen={onOpenRates} />
 
         {/* Manager view: the Manager's Hub comes first */}
         {role === "manager" && (
@@ -701,7 +707,7 @@ export default function App() {
   const [authed, setAuthed] = useState(false);
   const [initial] = useState(restoredState);
   const [page, setPage] = useState(initial.page);
-  // page: home | schedule | inject | coding | education | intakehpi | documents | dictator | notes | doctor | pin
+  // page: home | schedule | inject | coding | education | intakehpi | documents | dictator | notes | doctor | pin | rates
   const [activeSurgeon, setActiveSurgeon] = useState(initial.surgeon);
   // Surgeon that passed the PIN gate: { id, day }. Kept in localStorage (with
   // the doctor token) and honored until the end of that local day on every
@@ -731,12 +737,13 @@ export default function App() {
     return <PasswordGate onSuccess={() => setAuthed(true)} />;
   }
 
-  // Token in use (Oct 24 2026): the Manager's Hub gets the manager token; every
-  // other page gets the unlocked doctor's token (the site password, a reload or a
+  // Token in use (Oct 24 2026): the Manager's Hub gets the manager token; so does
+  // the manager Home, for its drug-loss warning. Every other page gets the
+  // unlocked doctor's token (the site password, a reload or a
   // Manager's Hub visit would otherwise leave the wrong one in sessionStorage).
   // Idempotent — set during render so child pages fetch with the right token.
   {
-    const mgr = page === "manager" && managerOpen ? managerToken().read(["MANAGER"]) : null;
+    const mgr = managerOpen && (page === "manager" || (page === "home" && role === "manager")) ? managerToken().read(["MANAGER"]) : null;
     const doc = !mgr && role === "doctor" && unlockedId ? doctorUnlock().read([unlockedId]) : null;
     if (mgr) setHubToken(mgr.token);
     else if (doc) setHubToken(doc.token);
@@ -786,6 +793,10 @@ export default function App() {
   }
   const unlockManager = () => { setMgrDay(localYmd()); if (phone) storeSet(MGR_UNLOCK_KEY, localYmd()); managerToken().save("MANAGER", readHubToken()); };
   const openManager = () => setPage(managerOpen ? "manager" : "managerpin");
+  // The "paid below our cost" warning: an unlocked doctor opens the Rates page with
+  // their own sign-in (no second PIN); a manager opens the Manager's Hub.
+  const doctorRates = role === "doctor" && !!unlockedDoc;
+  const openRates = () => (doctorRates ? setPage("rates") : openManager());
   // "Switch view": forget the role and both unlocks, back to the role picker.
   const switchView = () => {
     lock();
@@ -885,7 +896,7 @@ export default function App() {
         onCancel={onboarding ? switchView : goHome}
       />
     );
-  } else if (page === "manager") {
+  } else if (page === "manager" || (page === "rates" && doctorRates)) {
     content = <RateComparison onBack={goHome} />;
   } else if (page === "doctor" && phone && activeSurgeon && unlockedId === activeSurgeon.id) {
     content = null; // rendered by the kept-mounted note generator below
@@ -897,6 +908,7 @@ export default function App() {
         onOpenDay={(ymd) => { setSchedDay(ymd); setPage("schedule"); }}
         onSelectDoctor={pickDoctor}
         onSelectManager={openManager}
+        onOpenRates={openRates}
         unlockedDoctor={unlockedDoc}
         onDictate={dictate}
         onLock={lock}

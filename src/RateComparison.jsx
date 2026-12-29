@@ -4,6 +4,7 @@ import { searchPlans } from "./lib/planSearch.js";
 import { price, hasSingleRate, patternLine, priceSets, eobLine, eobDates, sourceLine, noFileLine, timelineRuns, pctChange, medicarePeriod, missingMedicare, noMedicareComparison, noMedicareMargin, noRvuLine, rvuRelease, monthOptions, latestReleaseMonth, monthLabel, ymOf, drugMargin, noCostLine, SEVERAL_PRICES_LINE } from "./lib/rateText.js";
 import { S, T, card, field, fieldLabel, btnSm, secHead } from "./theme.js";
 import PageBar, { wrap } from "./PageBar.jsx";
+import { DrugLossPanel } from "./DrugLossWarning.jsx";
 import { AlertIcon } from "./icons.jsx";
 
 const numCell = { fontFamily: T.mono, fontSize: 13, textAlign: "right", fontVariantNumeric: "tabular-nums" };
@@ -322,6 +323,7 @@ export default function RateComparison({ onBack, embedded = false }) {
 
   return (
     <Shell embedded={embedded} onBack={onBack}>
+      <DrugLossPanel />
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
         <Combo label="Insurance" value={plan ? plan.name : ""} placeholder="Pick a plan…" items={[]} search={planSearch} onPick={setPlanKey} />
         <Combo label="Procedure or drug" value={codeLabel} placeholder="Search code or name…" items={codeItems} onPick={setCode} />
